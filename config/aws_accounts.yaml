@@ -1,0 +1,88 @@
+# AWS Account Configuration
+# This file defines the AWS accounts to monitor for cost analysis
+
+accounts:
+  - id: "077672915540"
+    name: "vonage-shared-corp-iampbpam-prd"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+  
+  - id: "120569647746"
+    name: "vonage-shared-corp-vsavau-prd"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+  
+  - id: "124957722837"
+    name: "aws-vng-corp-apps-dev"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+  
+  - id: "184058854308"
+    name: "vonage-shared-bmc-remedy-prd"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+  
+  - id: "216570110622"
+    name: "vonage-vng-corp-dc-dev"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+  
+  - id: "225989361852"
+    name: "vonage-shared-corp-iamprogm-dev"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+  
+  - id: "234753513260"
+    name: "vonage-shared-corp-bmcgw-dev"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+  
+  - id: "243391127581"
+    name: "vonage-shared-corp-automtn-dev"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+  
+  - id: "252899008135"
+    name: "vonage-vcc-resi-rbac-dev"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+  
+  - id: "280838142177"
+    name: "vonage-vcc-resi-rbac-qa"
+    role_name: "CostExplorerRole"
+    region: "us-east-1"
+    enabled: true
+
+# Add more accounts as needed
+# Template for adding new accounts:
+#  - id: "ACCOUNT_ID"
+#    name: "ACCOUNT_NAME"
+#    role_name: "CostExplorerRole"  # IAM role to assume for cost data access
+#    region: "us-east-1"           # AWS region for API calls
+#    enabled: true                  # Set to false to temporarily disable
+
+# Configuration Notes:
+# 1. The 'id' field should be the 12-digit AWS account ID
+# 2. The 'name' field is a human-readable identifier for the account
+# 3. The 'role_name' should be the IAM role that has Cost Explorer permissions
+# 4. The 'region' field specifies which AWS region to use for API calls
+# 5. Set 'enabled' to false to temporarily exclude an account from monitoring
+#
+# IAM Role Requirements:
+# The specified role must have the following permissions:
+# - ce:GetCostAndUsage
+# - ce:GetUsageReport
+# - ce:DescribeCostCategoryDefinition
+# - ce:GetRightsizingRecommendation
+#
+# The role should also have a trust relationship that allows the Jenkins
+# execution role to assume it.

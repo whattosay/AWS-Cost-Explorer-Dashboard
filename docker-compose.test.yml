@@ -1,0 +1,74 @@
+version: '3.8'
+
+services:
+  # Redis for caching (optional but recommended for testing)
+  redis:
+    image: redis:7-alpine
+    container_name: aws-cost-redis-test
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - cost-dashboard-test
+
+  # Main application (test mode)
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: aws-cost-dashboard-test
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env.test
+    environment:
+      # Override with test-specific settings
+      - FLASK_ENV=development
+      - DEBUG=true
+      - TESTING_MODE=true
+      - AWS_ACCOUNTS_CONFIG=config/test_aws_accounts.yaml
+    
+    volumes:
+      # Mount test configuration
+      - ./config/test_aws_accounts.yaml:/app/config/test_aws_accounts.yaml:ro
+      
+      # Mount logs for easier debugging
+      - ./logs:/app/logs
+      
+      # For development, optionally mount source code for live reload
+      # - ./src:/app/src
+    
+    depends_on:
+      redis:
+        condition: service_healthy
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    
+    restart: unless-stopped
+    networks:
+      - cost-dashboard-test
+
+volumes:
+  test_logs:
+    driver: local
+
+networks:
+  cost-dashboard-test:
+    driver: bridge
+
+# To run this test environment:
+# 1. Create .env.test from .env.test.example
+# 2. Update config/test_aws_accounts.yaml with your account ID
+# 3. Run: docker-compose -f docker-compose.test.yml up -d
+# 4. Access: http://localhost:8080

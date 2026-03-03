@@ -1,0 +1,341 @@
+pipeline {
+    agent any
+    
+    environment {
+        // Application settings
+        APP_NAME = 'aws-cost-dashboard'
+        DOCKER_REGISTRY = 'your-registry.amazonaws.com'  // Update with your registry
+        IMAGE_TAG = "${BUILD_NUMBER}-${GIT_COMMIT[0..7]}"
+        
+        // AWS Configuration
+        AWS_DEFAULT_REGION = 'us-east-1'
+        AWS_ACCOUNT_ID = credentials('aws-account-id')
+        
+        // Application Environment Variables
+        REDIS_URL = credentials('redis-url')
+        DASHBOARD_HOST = '0.0.0.0'
+        DASHBOARD_PORT = '8080'
+        FLASK_ENV = 'production'
+        
+        // Docker configuration
+        DOCKER_BUILDKIT = '1'
+    }
+    
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        timeout(time: 30, unit: 'MINUTES')
+        timestamps()
+    }
+    
+    stages {
+        stage('Checkout') {
+            steps {
+                echo 'Checking out source code...'
+                checkout scm
+                
+                script {
+                    env.GIT_COMMIT_SHORT = sh(
+                        script: 'git rev-parse --short HEAD',
+                        returnStdout: true
+                    ).trim()
+                }
+            }
+        }
+        
+        stage('Setup Python Environment') {
+            steps {
+                echo 'Setting up Python environment...'
+                sh '''
+                    python3 -m venv venv
+                    . venv/bin/activate
+                    pip install --upgrade pip
+                    pip install -r requirements.txt
+                '''
+            }
+        }
+        
+        stage('Code Quality & Security') {
+            parallel {
+                stage('Linting') {
+                    steps {
+                        echo 'Running code linting...'
+                        sh '''
+                            . venv/bin/activate
+                            flake8 src/ --max-line-length=100 --exclude=venv
+                            black --check src/
+                        '''
+                    }
+                }
+                
+                stage('Type Checking') {
+                    steps {
+                        echo 'Running type checking...'
+                        sh '''
+                            . venv/bin/activate
+                            mypy src/ --ignore-missing-imports
+                        '''
+                    }
+                }
+                
+                stage('Security Scan') {
+                    steps {
+                        echo 'Running security scan...'
+                        sh '''
+                            . venv/bin/activate
+                            pip install bandit
+                            bandit -r src/ -f json -o bandit-report.json || true
+                        '''
+                        
+                        publishHTML([
+                            allowMissing: false,
+                            alwaysLinkToLastBuild: true,
+                            keepAll: true,
+                            reportDir: '.',
+                            reportFiles: 'bandit-report.json',
+                            reportName: 'Security Scan Report'
+                        ])
+                    }
+                }
+            }
+        }
+        
+        stage('Testing') {
+            steps {
+                echo 'Running tests...'
+                sh '''
+                    . venv/bin/activate
+                    
+                    # Run unit tests with coverage
+                    pytest tests/ --cov=src/ --cov-report=xml --cov-report=html --junitxml=pytest-report.xml || true
+                    
+                    # Create test results directory
+                    mkdir -p test-results
+                    cp pytest-report.xml test-results/
+                '''
+                
+                // Publish test results
+                publishTestResults testResultsPattern: 'test-results/*.xml'
+                
+                // Publish coverage report
+                publishHTML([
+                    allowMissing: false,
+                    alwaysLinkToLastBuild: true,
+                    keepAll: true,
+                    reportDir: 'htmlcov',
+                    reportFiles: 'index.html',
+                    reportName: 'Coverage Report'
+                ])
+            }
+        }
+        
+        stage('Build Docker Image') {
+            steps {
+                echo 'Building Docker image...'
+                script {
+                    def dockerImage = docker.build(
+                        "${DOCKER_REGISTRY}/${APP_NAME}:${IMAGE_TAG}",
+                        "-f docker/Dockerfile ."
+                    )
+                    
+                    // Tag as latest for the branch
+                    if (env.BRANCH_NAME == 'main') {
+                        dockerImage.tag('latest')
+                    }
+                    
+                    env.DOCKER_IMAGE = "${DOCKER_REGISTRY}/${APP_NAME}:${IMAGE_TAG}"
+                }
+            }
+        }
+        
+        stage('Security Scan Docker Image') {
+            steps {
+                echo 'Scanning Docker image for vulnerabilities...'
+                sh '''
+                    # Install and run Trivy scanner (or use existing installation)
+                    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \\
+                        -v ${WORKSPACE}:/workspace \\
+                        aquasec/trivy image --exit-code 0 --severity HIGH,CRITICAL \\
+                        --format json --output /workspace/trivy-report.json \\
+                        ${DOCKER_IMAGE} || true
+                '''
+            }
+        }
+        
+        stage('Push Docker Image') {
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'develop'
+                    changeRequest()
+                }
+            }
+            steps {
+                echo 'Pushing Docker image to registry...'
+                script {
+                    docker.withRegistry("https://${DOCKER_REGISTRY}", 'ecr-credentials') {
+                        docker.image("${DOCKER_IMAGE}").push()
+                        
+                        if (env.BRANCH_NAME == 'main') {
+                            docker.image("${DOCKER_REGISTRY}/${APP_NAME}:latest").push()
+                        }
+                    }
+                }
+            }
+        }
+        
+        stage('Deploy to Development') {
+            when {
+                branch 'develop'
+            }
+            steps {
+                echo 'Deploying to development environment...'
+                
+                script {
+                    // Update deployment configuration
+                    sh '''
+                        # Update Kubernetes deployment or ECS service
+                        # This is a placeholder - update with your deployment method
+                        
+                        # Example for ECS:
+                        aws ecs update-service \\
+                            --cluster dev-cluster \\
+                            --service ${APP_NAME}-dev \\
+                            --force-new-deployment \\
+                            --region ${AWS_DEFAULT_REGION}
+                        
+                        # Example for Kubernetes:
+                        # kubectl set image deployment/${APP_NAME} ${APP_NAME}=${DOCKER_IMAGE} -n development
+                        # kubectl rollout status deployment/${APP_NAME} -n development
+                    '''
+                }
+                
+                // Health check
+                sh '''
+                    echo "Waiting for deployment to stabilize..."
+                    sleep 60
+                    
+                    # Health check
+                    curl -f http://dev-dashboard.your-domain.com/api/health || exit 1
+                '''
+            }
+        }
+        
+        stage('Deploy to Production') {
+            when {
+                branch 'main'
+            }
+            steps {
+                script {
+                    // Require manual approval for production
+                    input message: 'Deploy to Production?', 
+                          ok: 'Deploy',
+                          submitterParameter: 'DEPLOYER'
+                }
+                
+                echo "Deploying to production (approved by: ${env.DEPLOYER})..."
+                
+                sh '''
+                    # Production deployment
+                    # Update with your production deployment commands
+                    
+                    # Example for ECS:
+                    aws ecs update-service \\
+                        --cluster prod-cluster \\
+                        --service ${APP_NAME}-prod \\
+                        --force-new-deployment \\
+                        --region ${AWS_DEFAULT_REGION}
+                '''
+                
+                // Production health check
+                sh '''
+                    echo "Verifying production deployment..."
+                    sleep 90
+                    
+                    # Health check
+                    curl -f https://cost-dashboard.your-domain.com/api/health || exit 1
+                '''
+            }
+        }
+    }
+    
+    post {
+        always {
+            echo 'Cleaning up...'
+            
+            // Archive artifacts
+            archiveArtifacts artifacts: '**/*report*.json', allowEmptyArchive: true
+            archiveArtifacts artifacts: 'test-results/**', allowEmptyArchive: true
+            
+            // Clean up Docker images
+            sh '''
+                docker rmi ${DOCKER_IMAGE} || true
+                docker image prune -f || true
+            '''
+            
+            // Clean workspace
+            cleanWS()
+        }
+        
+        success {
+            echo 'Pipeline completed successfully!'
+            
+            // Slack notification (optional)
+            slackSend(
+                channel: '#deployments',
+                color: 'good',
+                message: """✅ AWS Cost Dashboard deployment successful!
+                
+Branch: ${env.BRANCH_NAME}
+Build: ${env.BUILD_NUMBER}
+Commit: ${env.GIT_COMMIT_SHORT}
+Image: ${env.DOCKER_IMAGE}
+                
+View: ${env.BUILD_URL}"""
+            )
+        }
+        
+        failure {
+            echo 'Pipeline failed!'
+            
+            // Slack notification (optional)
+            slackSend(
+                channel: '#deployments',
+                color: 'danger',
+                message: """❌ AWS Cost Dashboard deployment failed!
+                
+Branch: ${env.BRANCH_NAME}
+Build: ${env.BUILD_NUMBER}
+Commit: ${env.GIT_COMMIT_SHORT}
+                
+View: ${env.BUILD_URL}"""
+            )
+            
+            // Send email notification
+            emailext(
+                subject: "AWS Cost Dashboard Build Failed - ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                body: """Build failed for ${env.JOB_NAME} #${env.BUILD_NUMBER}
+                
+Branch: ${env.BRANCH_NAME}
+Commit: ${env.GIT_COMMIT_SHORT}
+                
+View build details: ${env.BUILD_URL}""",
+                to: "${env.CHANGE_AUTHOR_EMAIL ?: 'devops@your-domain.com'}"
+            )
+        }
+        
+        unstable {
+            echo 'Pipeline completed with warnings.'
+            
+            slackSend(
+                channel: '#deployments',
+                color: 'warning',
+                message: """⚠️ AWS Cost Dashboard build unstable!
+                
+Branch: ${env.BRANCH_NAME}
+Build: ${env.BUILD_NUMBER}
+                
+View: ${env.BUILD_URL}"""
+            )
+        }
+    }
+}

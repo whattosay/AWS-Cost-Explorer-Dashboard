@@ -1,0 +1,94 @@
+# Application Configuration for AWS Cost Explorer Dashboard
+
+# Dashboard Settings
+dashboard:
+  title: "AWS Cost Explorer Dashboard"
+  host: "0.0.0.0"
+  port: 8080
+  debug: false
+  auto_refresh_interval: 300  # seconds (5 minutes)
+  
+# Caching Configuration
+cache:
+  enabled: true
+  redis_url: "redis://localhost:6379/0"
+  default_ttl: 300  # seconds (5 minutes)
+  cost_data_ttl: 300
+  service_data_ttl: 600  # 10 minutes for service data
+  
+# AWS Configuration
+aws:
+  default_region: "us-east-1"
+  assume_role_session_name_prefix: "CostAnalyzer"
+  cost_explorer_api_timeout: 30  # seconds
+  
+# Data Processing
+data:
+  historical_months: 6  # Number of months of historical data to fetch
+  top_services_count: 10  # Number of top services to display
+  cost_threshold_alert: 1000.0  # Alert if monthly cost exceeds this amount
+  
+# Logging Configuration
+logging:
+  level: "INFO"  # DEBUG, INFO, WARNING, ERROR, CRITICAL
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  
+# Security Settings
+security:
+  cors_enabled: true
+  allowed_origins: ["*"]  # Restrict this in production
+  
+# Performance Settings
+performance:
+  concurrent_account_fetching: true
+  max_concurrent_requests: 5
+  request_retry_attempts: 3
+  request_retry_delay: 1  # seconds
+  
+# Dashboard Display Settings
+display:
+  currency: "USD"
+  decimal_places: 2
+  date_format: "%Y-%m-%d"
+  datetime_format: "%Y-%m-%d %H:%M:%S"
+  
+# Alert Configuration (Future Enhancement)
+alerts:
+  enabled: false
+  email_notifications: false
+  slack_notifications: false
+  cost_increase_threshold: 10  # percentage
+  
+# Export Settings
+export:
+  formats: ["json", "csv", "excel"]
+  max_records: 10000
+  
+# Environment Specific Overrides
+environments:
+  development:
+    dashboard:
+      debug: true
+      port: 8081
+    cache:
+      redis_url: "redis://localhost:6379/1"
+    logging:
+      level: "DEBUG"
+      
+  production:
+    dashboard:
+      debug: false
+      host: "0.0.0.0"
+    cache:
+      redis_url: "${REDIS_URL}"
+    logging:
+      level: "INFO"
+      
+  testing:
+    dashboard:
+      debug: true
+      port: 8082
+    cache:
+      enabled: false
+    logging:
+      level: "DEBUG"
